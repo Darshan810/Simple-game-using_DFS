@@ -12,6 +12,7 @@ from settings import (
     DFS_BACKTRACK_COLOR,
     DFS_TARGET_COLOR,
     get_theme,
+    lerp_color,
 )
 
 
@@ -252,26 +253,20 @@ class DFSSense:
         pulse_time: float,
         light_mode: bool = False,
         zoom: float = 1.0,
+        theme_blend: float | None = None,
     ) -> None:
         """Render the DFS graph, active stack, backtracked paths, and target lock-on."""
         if not self.active:
             return
 
-        if light_mode:
-            theme = get_theme(True)
-            edge_idle = theme["dfs_edge_idle"]
-            node_idle = theme["dfs_node_idle"]
-            stack_col = theme["dfs_stack"]
-            visited_col = theme["dfs_visited"]
-            backtrack_col = theme["dfs_backtrack"]
-            target_col = theme["dfs_target"]
-        else:
-            edge_idle = DFS_EDGE_IDLE
-            node_idle = DFS_NODE_IDLE
-            stack_col = DFS_STACK_COLOR
-            visited_col = DFS_VISITED_COLOR
-            backtrack_col = DFS_BACKTRACK_COLOR
-            target_col = DFS_TARGET_COLOR
+        blend = (1.0 if light_mode else 0.0) if theme_blend is None else max(0.0, min(1.0, theme_blend))
+        theme = get_theme(light_mode, blend=blend)
+        edge_idle = theme["dfs_edge_idle"]
+        node_idle = theme["dfs_node_idle"]
+        stack_col = theme["dfs_stack"]
+        visited_col = theme["dfs_visited"]
+        backtrack_col = theme["dfs_backtrack"]
+        target_col = theme["dfs_target"]
 
         def to_px(wx: float, wy: float) -> tuple[int, int]:
             return int((wx - camera_x) * zoom), int((wy - camera_y) * zoom)
@@ -299,7 +294,7 @@ class DFSSense:
             pygame.draw.line(surface, stack_col, to_px(a.x, a.y), to_px(b.x, b.y), 5)
 
         stack_set = set(stack_ids)
-        outline_col = (20, 24, 38) if not light_mode else (250, 252, 255)
+        outline_col = lerp_color((20, 24, 38), (250, 252, 255), blend)
         for nid, node in self.world.nodes.items():
             sx, sy = to_px(node.x, node.y)
             if nid == self.target_node_id:
@@ -333,33 +328,26 @@ class DFSSense:
         x: int,
         y: int,
         light_mode: bool = False,
+        theme_blend: float | None = None,
     ) -> None:
         """Draw a compact DFS graph color legend below the live trace panel."""
         if not self.active:
             return
-        theme = get_theme(light_mode)
+        blend = (1.0 if light_mode else 0.0) if theme_blend is None else max(0.0, min(1.0, theme_blend))
+        theme = get_theme(light_mode, blend=blend)
         box_w, box_h = 460, 30
         box = pygame.Surface((box_w, box_h), pygame.SRCALPHA)
         box.fill(theme["panel_bg"])
         surface.blit(box, (x, y))
         pygame.draw.rect(surface, theme["panel_border"], (x, y, box_w, box_h), 1, border_radius=6)
 
-        if light_mode:
-            items = [
-                ("Stack", theme["dfs_stack"]),
-                ("Visited", theme["dfs_visited"]),
-                ("Backtrack", theme["dfs_backtrack"]),
-                ("Target", theme["dfs_target"]),
-                ("Idle", theme["dfs_node_idle"]),
-            ]
-        else:
-            items = [
-                ("Stack", DFS_STACK_COLOR),
-                ("Visited", DFS_VISITED_COLOR),
-                ("Backtrack", DFS_BACKTRACK_COLOR),
-                ("Target", DFS_TARGET_COLOR),
-                ("Idle", DFS_NODE_IDLE),
-            ]
+        items = [
+            ("Stack", theme["dfs_stack"]),
+            ("Visited", theme["dfs_visited"]),
+            ("Backtrack", theme["dfs_backtrack"]),
+            ("Target", theme["dfs_target"]),
+            ("Idle", theme["dfs_node_idle"]),
+        ]
 
         cx = x + 12
         cy = y + box_h // 2

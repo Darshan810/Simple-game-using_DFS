@@ -28,6 +28,7 @@ SUPER_THUNDER_SLOWMO = 0.04
 DFS_STEP_INTERVAL_DEMO = 0.085
 DFS_STEP_INTERVAL_FAST = 0.02
 DFS_STEP_INTERVAL_AURA = 0.055
+THEME_TRANSITION_DURATION = 0.5
 
 # Palette (Midnight Cyberpunk-Shinobi aesthetic)
 BG_TOP = (12, 14, 28)
@@ -134,5 +135,52 @@ THEMES = {
 }
 
 
-def get_theme(light_mode: bool) -> dict[str, tuple[int, ...]]:
-    return THEMES["light" if light_mode else "dark"]
+def ease_in_out_cubic(t: float) -> float:
+    """Smooth cubic ease-in-out curve for [0, 1] transition progress."""
+    t = max(0.0, min(1.0, t))
+    if t < 0.5:
+        return 4.0 * t * t * t
+    return 1.0 - ((-2.0 * t + 2.0) ** 3) / 2.0
+
+
+def lerp_color(
+    c1: tuple[int, ...],
+    c2: tuple[int, ...],
+    t: float,
+) -> tuple[int, ...]:
+    """Linearly interpolate between two RGB or RGBA color tuples."""
+    t = max(0.0, min(1.0, t))
+    if t <= 0.0:
+        return c1
+    if t >= 1.0:
+        return c2
+    if len(c1) == 4 or len(c2) == 4:
+        a1 = c1[3] if len(c1) == 4 else 255
+        a2 = c2[3] if len(c2) == 4 else 255
+        return (
+            int(round(c1[0] + (c2[0] - c1[0]) * t)),
+            int(round(c1[1] + (c2[1] - c1[1]) * t)),
+            int(round(c1[2] + (c2[2] - c1[2]) * t)),
+            int(round(a1 + (a2 - a1) * t)),
+        )
+    return (
+        int(round(c1[0] + (c2[0] - c1[0]) * t)),
+        int(round(c1[1] + (c2[1] - c1[1]) * t)),
+        int(round(c1[2] + (c2[2] - c1[2]) * t)),
+    )
+
+
+def get_theme(light_mode: bool, blend: float | None = None) -> dict[str, tuple[int, ...]]:
+    """Return dark, light, or smoothly interpolated theme palette."""
+    if blend is None:
+        return THEMES["light" if light_mode else "dark"]
+    if blend <= 0.0:
+        return THEMES["dark"]
+    if blend >= 1.0:
+        return THEMES["light"]
+    dark_theme = THEMES["dark"]
+    light_theme = THEMES["light"]
+    return {
+        key: lerp_color(dark_theme[key], light_theme[key], blend)
+        for key in dark_theme
+    }

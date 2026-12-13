@@ -15,13 +15,16 @@ from settings import (
     DFS_STEP_INTERVAL_DEMO,
     DFS_STEP_INTERVAL_FAST,
     DFS_STEP_INTERVAL_AURA,
+    THEME_TRANSITION_DURATION,
     TEXT_WHITE,
     TEXT_MUTED,
     ACCENT_CYAN,
     ACCENT_GOLD,
     ACCENT_CRIMSON,
     DFS_BACKTRACK_COLOR,
+    ease_in_out_cubic,
     get_theme,
+    lerp_color,
 )
 from world import World
 from dfs_sense import DFSSense
@@ -48,6 +51,8 @@ class Game:
         pygame.display.set_caption("Shadow DFS — 2D Ninja Hyper Sense & Super Aura")
         self.is_fullscreen = False
         self.light_mode = False
+        self.theme_progress = 0.0
+        self.theme_blend = 0.0
         self.display = self._apply_display_mode()
         self.screen = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT)).convert()
         self.clock = pygame.time.Clock()
@@ -307,6 +312,16 @@ class Game:
     def update(self, raw_dt: float) -> None:
         self.pulse_time += raw_dt
         self.banner_timer = max(0.0, self.banner_timer - raw_dt)
+
+        target_theme = 1.0 if self.light_mode else 0.0
+        if self.theme_progress != target_theme:
+            step = raw_dt / THEME_TRANSITION_DURATION
+            if self.theme_progress < target_theme:
+                self.theme_progress = min(target_theme, self.theme_progress + step)
+            else:
+                self.theme_progress = max(target_theme, self.theme_progress - step)
+            self.theme_blend = ease_in_out_cubic(self.theme_progress)
+
         if self.game_over:
             return
 
@@ -416,8 +431,9 @@ class Game:
     ) -> None:
         fill_rgba = fill_col if len(fill_col) == 4 else (*fill_col, 220)
         b_rgba = border_col if len(border_col) == 4 else (*border_col, 255)
+        use_cache = self.theme_blend <= 0.0 or self.theme_blend >= 1.0
         key = (rect.width, rect.height, fill_rgba, b_rgba, cut, border_w)
-        surf = self._hud_poly_cache.get(key)
+        surf = self._hud_poly_cache.get(key) if use_cache else None
         if surf is None:
             w, h = rect.width, rect.height
             c = min(cut, w // 3, h // 2)
@@ -434,12 +450,13 @@ class Game:
             surf = pygame.Surface((w, h), pygame.SRCALPHA)
             pygame.draw.polygon(surf, fill_rgba, pts)
             pygame.draw.polygon(surf, b_rgba, pts, border_w)
-            self._hud_poly_cache[key] = surf
+            if use_cache:
+                self._hud_poly_cache[key] = surf
         self.screen.blit(surf, rect.topleft)
 
-    def _draw_shuriken_badge(self, cx: int, cy: int, border_col: tuple[int, ...], light_mode: bool) -> None:
-        bg_col = (242, 246, 255) if light_mode else (14, 18, 32)
-        blade_col = (42, 52, 78) if light_mode else (235, 242, 255)
+    def _draw_shuriken_badge(self, cx: int, cy: int, border_col: tuple[int, ...], blend: float) -> None:
+        bg_col = lerp_color((14, 18, 32), (242, 246, 255), blend)
+        blade_col = lerp_color((235, 242, 255), (42, 52, 78), blend)
         pygame.draw.circle(self.screen, bg_col, (cx, cy), 19)
         pygame.draw.circle(self.screen, border_col, (cx, cy), 19, 2)
         pts = [
@@ -454,7 +471,7 @@ class Game:
     def _draw_skull_icon(self, cx: int, cy: int, col: tuple[int, ...]) -> None:
         pygame.draw.circle(self.screen, col, (cx, cy - 2), 6)
         pygame.draw.rect(self.screen, col, (cx - 4, cy + 2, 8, 4), border_radius=1)
-        eye_col = (248, 250, 255) if self.light_mode else (14, 18, 32)
+        eye_col = lerp_color((14, 18, 32), (248, 250, 255), self.theme_blend)
         pygame.draw.circle(self.screen, eye_col, (cx - 2, cy - 2), 1)
         pygame.draw.circle(self.screen, eye_col, (cx + 2, cy - 2), 1)
 
@@ -465,8 +482,8 @@ class Game:
         pygame.draw.line(self.screen, col, (cx, cy + 1), (cx, cy - 4), 2)
         pygame.draw.line(self.screen, col, (cx, cy + 1), (cx + 4, cy + 3), 2)
 
-    def _draw_radar_badge(self, cx: int, cy: int, border_col: tuple[int, ...], ring_col: tuple[int, ...], light_mode: bool) -> None:
-        bg_col = (242, 246, 255) if light_mode else (14, 18, 32)
+    def _draw_radar_badge(self, cx: int, cy: int, border_col: tuple[int, ...], ring_col: tuple[int, ...], blend: float) -> None:
+        bg_col = lerp_color((14, 18, 32), (242, 246, 255), blend)
         pygame.draw.circle(self.screen, bg_col, (cx, cy), 20)
         pygame.draw.circle(self.screen, border_col, (cx, cy), 20, 2)
         pygame.draw.circle(self.screen, ring_col, (cx, cy), 13, 1)
@@ -496,9 +513,10 @@ class Game:
         return x + kw + 4 + l_surf.get_width() + 12
 
     def draw_hud(self) -> None:
-        theme = get_theme(self.light_mode)
+        blend = self.theme_blend
+        theme = get_theme(self.light_mode, blend=blend)
         text_primary = theme["text_primary"]
-        text_muted = theme["text_muted"] if self.light_mode else TEXT_MUTED
+        text_muted = theme["text_muted"]
         accent_cyan = theme["accent_cyan"]
         accent_gold = theme["accent_gold"]
         accent_crimson = theme["accent_crimson"]
@@ -512,7 +530,7 @@ class Game:
         # --- TOP-LEFT: Score pill (with shuriken badge), Kills pill (with skull), & compact HP bar ---
         score_rect = pygame.Rect(34, 16, 168, 34)
         self._draw_chamfer_panel(score_rect, theme["panel_bg"], theme["panel_border"], cut=10, border_w=2)
-        self._draw_shuriken_badge(36, 33, theme["panel_border"], self.light_mode)
+        self._draw_shuriken_badge(36, 33, theme["panel_border"], blend)
         sc_lbl = self.font_sm.render(f"SCORE: {self.score}", True, text_primary)
         self.screen.blit(sc_lbl, (62, 33 - sc_lbl.get_height() // 2))
 
@@ -536,8 +554,9 @@ class Game:
         t_surf = self.font_lg.render(time_str, True, text_primary)
         total_w = 28 + t_surf.get_width()
         tx = SCREEN_WIDTH // 2 - total_w // 2
-        if not self.light_mode:
+        if blend < 1.0:
             sh_surf = self.font_lg.render(time_str, True, (8, 10, 18))
+            sh_surf.set_alpha(int(round(255 * (1.0 - blend))))
             self.screen.blit(sh_surf, (tx + 30, 19))
         self._draw_stopwatch_icon(tx + 11, 32, text_primary)
         self.screen.blit(t_surf, (tx + 28, 17))
@@ -570,7 +589,14 @@ class Game:
             ]
             for i, (txt, col) in enumerate(lines):
                 self.screen.blit(self.font_sm.render(txt, True, col), (30, 86 + i * 22))
-            self.dfs.draw_legend(self.screen, self.font_sm, 18, 216, light_mode=self.light_mode)
+            self.dfs.draw_legend(
+                self.screen,
+                self.font_sm,
+                18,
+                216,
+                light_mode=self.light_mode,
+                theme_blend=blend,
+            )
 
         # --- ACTION BANNER TOAST (below top-center timer) ---
         if self.banner_timer > 0 and self.banner_text:
@@ -605,7 +631,7 @@ class Game:
             self.find_btn_rect.centery,
             btn_border,
             accent_cyan,
-            self.light_mode,
+            blend,
         )
         lbl = self.font_sm.render(btn_label, True, text_primary if btn_fill == theme["panel_bg"] else TEXT_WHITE)
         self.screen.blit(lbl, (self.find_btn_rect.x + 30, self.find_btn_rect.centery - lbl.get_height() // 2))
@@ -650,7 +676,15 @@ class Game:
         mm_x, mm_y = 468, SCREEN_HEIGHT - 58
         mm_rect = pygame.Rect(mm_x, mm_y, mm_w, mm_h)
         self._draw_chamfer_panel(mm_rect, theme["panel_bg"], theme["panel_border"], cut=7, border_w=1)
-        self.world.draw_minimap_platforms(self.screen, mm_x, mm_y, mm_w, mm_h, light_mode=self.light_mode)
+        self.world.draw_minimap_platforms(
+            self.screen,
+            mm_x,
+            mm_y,
+            mm_w,
+            mm_h,
+            light_mode=self.light_mode,
+            theme_blend=blend,
+        )
 
         px = mm_x + int((self.player.x / self.world.width) * mm_w)
         py = mm_y + int((self.player.y / self.world.height) * mm_h)
@@ -662,14 +696,16 @@ class Game:
 
         # --- BOTTOM-RIGHT: Theme/Fullscreen toggles + Keycap Controls Pill ---
         th_txt = "DARK MODE [L]" if self.light_mode else "LIGHT MODE [L]"
+        th_border = lerp_color(theme["btn_border"], accent_cyan, blend)
+        th_text_col = lerp_color(text_muted, text_primary, blend)
         self._draw_chamfer_panel(
             self.theme_btn_rect,
             theme["panel_bg"],
-            accent_cyan if self.light_mode else theme["btn_border"],
+            th_border,
             cut=7,
             border_w=1,
         )
-        th_lbl = self.font_xs.render(th_txt, True, text_primary if self.light_mode else text_muted)
+        th_lbl = self.font_xs.render(th_txt, True, th_text_col)
         self.screen.blit(th_lbl, th_lbl.get_rect(center=self.theme_btn_rect.center))
 
         fs_txt = "WINDOWED [F11]" if self.is_fullscreen else "FULLSCREEN [F11]"
@@ -693,7 +729,7 @@ class Game:
         self._draw_keycap(kx, kcy, "K", "SHURIKEN", theme["panel_border"], text_primary, text_muted)
 
     def draw_game_over(self) -> None:
-        theme = get_theme(self.light_mode)
+        theme = get_theme(self.light_mode, blend=self.theme_blend)
         overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
         overlay.fill(theme["game_over_bg"])
         self.screen.blit(overlay, (0, 0))
@@ -713,8 +749,21 @@ class Game:
         vh = max(1, int(math.ceil(view_h)))
         world_view = pygame.Surface((vw, vh))
 
-        self.world.draw_background(world_view, cam_x, cam_y, self.elapsed, light_mode=self.light_mode)
-        self.world.draw_platforms(world_view, cam_x, cam_y, light_mode=self.light_mode)
+        self.world.draw_background(
+            world_view,
+            cam_x,
+            cam_y,
+            self.elapsed,
+            light_mode=self.light_mode,
+            theme_blend=self.theme_blend,
+        )
+        self.world.draw_platforms(
+            world_view,
+            cam_x,
+            cam_y,
+            light_mode=self.light_mode,
+            theme_blend=self.theme_blend,
+        )
 
         for enemy in self.clusters.enemies:
             enemy.draw(world_view, cam_x, cam_y)
@@ -745,6 +794,7 @@ class Game:
             self.pulse_time,
             light_mode=self.light_mode,
             zoom=self.camera.zoom,
+            theme_blend=self.theme_blend,
         )
 
         # Post-FX: Manga impact frame on Super Aura Thunder hit
@@ -759,7 +809,7 @@ class Game:
             self.display.blit(self.screen, (0, 0))
         else:
             rect = self._present_rect()
-            self.display.fill(get_theme(self.light_mode)["letterbox_bg"])
+            self.display.fill(get_theme(self.light_mode, blend=self.theme_blend)["letterbox_bg"])
             self.display.blit(pygame.transform.scale(self.screen, rect.size), rect.topleft)
 
         pygame.display.flip()

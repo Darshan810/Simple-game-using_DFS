@@ -17,10 +17,12 @@ from settings import (
     BG_TOP,
     BG_BOTTOM,
     get_theme,
+    lerp_color,
 )
 
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 MAP_BG_PATH = ASSETS_DIR / "Moonlit Ninja Castle_ Sakura Night.png"
+LIGHT_MAP_BG_PATH = ASSETS_DIR / "Sunlit Sakura Castle Valley.png"
 
 
 @dataclass
@@ -65,6 +67,8 @@ class World:
         self._veil_cache: dict[tuple[int, int, str, bool], pygame.Surface] = {}
         self._ground_cache: dict[tuple[int, int, bool], pygame.Surface] = {}
         self._plat_cache: dict[tuple[str, bool], pygame.Surface] = {}
+        self._transition_veil_surf: pygame.Surface | None = None
+        self._transition_ground_surf: pygame.Surface | None = None
 
         self._build_platforms()
         self._build_graph()
@@ -87,14 +91,18 @@ class World:
         veil.fill((10, 12, 24, 72))
         dark_tile.blit(veil, (0, 0))
 
-        # Daylight sakura wash for Light Mode
-        light_tile = scaled.copy()
-        lift = pygame.Surface((target_w, target_h))
-        lift.fill((72, 78, 92))
-        light_tile.blit(lift, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
-        day_veil = pygame.Surface((target_w, target_h), pygame.SRCALPHA)
-        day_veil.fill((244, 240, 250, 120))
-        light_tile.blit(day_veil, (0, 0))
+        # Sunlit Sakura Castle Valley artwork for Light Mode (fallback to lifted night tile if missing)
+        if LIGHT_MAP_BG_PATH.exists():
+            light_raw = pygame.image.load(str(LIGHT_MAP_BG_PATH)).convert()
+            light_tile = pygame.transform.smoothscale(light_raw, (target_w, target_h))
+        else:
+            light_tile = scaled.copy()
+            lift = pygame.Surface((target_w, target_h))
+            lift.fill((72, 78, 92))
+            light_tile.blit(lift, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
+            day_veil = pygame.Surface((target_w, target_h), pygame.SRCALPHA)
+            day_veil.fill((244, 240, 250, 120))
+            light_tile.blit(day_veil, (0, 0))
 
         self._bg_tile = dark_tile
         self._bg_tile_flip = pygame.transform.flip(dark_tile, True, False)
@@ -285,6 +293,22 @@ class World:
         self._veil_cache[key] = veil
         return veil
 
+    def _draw_phase_veil(self, surface: pygame.Surface, w: int, h: int, phase_key: str, blend: float) -> None:
+        if blend <= 0.0:
+            surface.blit(self._get_phase_veil(w, h, phase_key, False), (0, 0))
+            return
+        if blend >= 1.0:
+            surface.blit(self._get_phase_veil(w, h, phase_key, True), (0, 0))
+            return
+        if self._transition_veil_surf is None or self._transition_veil_surf.get_size() != (w, h):
+            self._transition_veil_surf = pygame.Surface((w, h), pygame.SRCALPHA)
+        if phase_key == "DIFFICULT":
+            col = lerp_color((120, 18, 42, 46), (165, 38, 62, 34), blend)
+        else:
+            col = lerp_color((95, 55, 18, 28), (195, 130, 55, 22), blend)
+        self._transition_veil_surf.fill(col)
+        surface.blit(self._transition_veil_surf, (0, 0))
+
     def draw_background(
         self,
         surface: pygame.Surface,
@@ -292,14 +316,24 @@ class World:
         camera_y: float,
         elapsed: float,
         light_mode: bool = False,
+        theme_blend: float | None = None,
     ) -> None:
         w, h = surface.get_size()
-        surface.blit(self._get_sky_surface(w, h, light_mode), (0, 0))
+        blend = (1.0 if light_mode else 0.0) if theme_blend is None else max(0.0, min(1.0, theme_blend))
 
-        # Mix Moonlit Ninja Castle_ Sakura Night.png scrolling smoothly with the map (mirrored seamless tiles)
-        tile_a = self._bg_tile_light if light_mode else self._bg_tile
-        tile_b = self._bg_tile_light_flip if light_mode else self._bg_tile_flip
-        if tile_a is not None and tile_b is not None:
+        if blend <= 0.0:
+            surface.blit(self._get_sky_surface(w, h, False), (0, 0))
+        elif blend >= 1.0:
+            surface.blit(self._get_sky_surface(w, h, True), (0, 0))
+        else:
+            surface.blit(self._get_sky_surface(w, h, False), (0, 0))
+            light_sky = self._get_sky_surface(w, h, True)
+            light_sky.set_alpha(int(round(blend * 255)))
+            surface.blit(light_sky, (0, 0))
+            light_sky.set_alpha(None)
+
+        # Mix Moonlit Ninja Castle (Dark) & Sunlit Sakura Castle Valley (Light) with smooth crossfade
+        if self._bg_tile is not None and self._bg_tile_flip is not None and self._bg_tile_light is not None and self._bg_tile_light_flip is not None:
             tw = self._bg_tile_w
             parallax_x = camera_x * 0.55
             parallax_y = camera_y * 0.72
@@ -307,10 +341,27 @@ class World:
             draw_y = int(40 - parallax_y)
             start_idx = math.floor(parallax_x / tw) - 1
             end_idx = math.ceil((parallax_x + w) / tw) + 1
-            for idx in range(start_idx, end_idx + 1):
-                tile = tile_a if (idx % 2 == 0) else tile_b
-                draw_x = int(idx * tw - parallax_x)
-                surface.blit(tile, (draw_x, draw_y))
+
+            if blend <= 0.0 or blend >= 1.0:
+                tile_a = self._bg_tile_light if blend >= 1.0 else self._bg_tile
+                tile_b = self._bg_tile_light_flip if blend >= 1.0 else self._bg_tile_flip
+                for idx in range(start_idx, end_idx + 1):
+                    tile = tile_a if (idx % 2 == 0) else tile_b
+                    draw_x = int(idx * tw - parallax_x)
+                    surface.blit(tile, (draw_x, draw_y))
+            else:
+                alpha = int(round(blend * 255))
+                self._bg_tile_light.set_alpha(alpha)
+                self._bg_tile_light_flip.set_alpha(alpha)
+                for idx in range(start_idx, end_idx + 1):
+                    even = idx % 2 == 0
+                    draw_x = int(idx * tw - parallax_x)
+                    dark_tile = self._bg_tile if even else self._bg_tile_flip
+                    light_tile = self._bg_tile_light if even else self._bg_tile_light_flip
+                    surface.blit(dark_tile, (draw_x, draw_y))
+                    surface.blit(light_tile, (draw_x, draw_y))
+                self._bg_tile_light.set_alpha(None)
+                self._bg_tile_light_flip.set_alpha(None)
         else:
             # Fallback silhouette skyline
             for bx, by, bw, bh, col in self._bg_buildings:
@@ -318,42 +369,47 @@ class World:
                 sy = int(by - camera_y * 0.6)
                 if sx + bw < -50 or sx > w + 50:
                     continue
-                draw_col = (186, 198, 224) if light_mode else col
+                draw_col = lerp_color(col, (186, 198, 224), blend)
                 pygame.draw.rect(surface, draw_col, (sx, sy, bw, bh))
 
         # Difficulty phase atmospheric tint (Medium = warm dusk, Difficult = Blood Moon)
         if elapsed >= 120.0:
-            surface.blit(self._get_phase_veil(w, h, "DIFFICULT", light_mode), (0, 0))
+            self._draw_phase_veil(surface, w, h, "DIFFICULT", blend)
         elif elapsed >= 60.0:
-            surface.blit(self._get_phase_veil(w, h, "MEDIUM", light_mode), (0, 0))
+            self._draw_phase_veil(surface, w, h, "MEDIUM", blend)
 
         # Gently drifting sakura petals
-        petal_col = (232, 115, 168) if light_mode else (245, 165, 215)
+        petal_col = lerp_color((245, 165, 215), (232, 115, 168), blend)
         for px, py, _, _, sz in self._sakura_petals:
             sx = int(px - camera_x * 0.85)
             sy = int(py - camera_y * 0.85)
             if 0 <= sx <= w and 0 <= sy <= h:
                 pygame.draw.ellipse(surface, petal_col, (sx, sy, int(sz + 2), int(sz)))
 
-    def _get_platform_surface(self, plat: Platform, light_mode: bool) -> pygame.Surface:
-        key = (plat.label, light_mode)
-        cached = self._plat_cache.get(key)
-        if cached is not None:
-            return cached
+    def _build_platform_surface(self, plat: Platform, fill: tuple[int, ...], trim: tuple[int, ...], alpha: int) -> pygame.Surface:
+        plat_surf = pygame.Surface((plat.rect.width, plat.rect.height), pygame.SRCALPHA)
+        pygame.draw.rect(plat_surf, (*fill[:3], alpha), (0, 0, plat.rect.width, plat.rect.height), border_radius=5)
+        pygame.draw.rect(plat_surf, (*trim[:3], 255), (0, 0, plat.rect.width, plat.rect.height), 2, border_radius=5)
+        return plat_surf
 
-        if light_mode:
-            theme = get_theme(True)
+    def _get_platform_surface(self, plat: Platform, blend: float, theme: dict[str, tuple[int, ...]]) -> pygame.Surface:
+        if blend <= 0.0 or blend >= 1.0:
+            is_light = blend >= 1.0
+            key = (plat.label, is_light)
+            cached = self._plat_cache.get(key)
+            if cached is not None:
+                return cached
             fill = theme["perch"] if plat.is_perch else theme["platform"]
             trim = theme["perch_trim"] if plat.is_perch else theme["platform_trim"]
-        else:
-            fill = PERCH_COLOR if plat.is_perch else PLATFORM_COLOR
-            trim = PERCH_TRIM if plat.is_perch else PLATFORM_TRIM
+            alpha = 238 if is_light else 225
+            plat_surf = self._build_platform_surface(plat, fill, trim, alpha)
+            self._plat_cache[key] = plat_surf
+            return plat_surf
 
-        plat_surf = pygame.Surface((plat.rect.width, plat.rect.height), pygame.SRCALPHA)
-        pygame.draw.rect(plat_surf, (*fill, 238 if light_mode else 225), (0, 0, plat.rect.width, plat.rect.height), border_radius=5)
-        pygame.draw.rect(plat_surf, (*trim, 255), (0, 0, plat.rect.width, plat.rect.height), 2, border_radius=5)
-        self._plat_cache[key] = plat_surf
-        return plat_surf
+        fill = theme["perch"] if plat.is_perch else theme["platform"]
+        trim = theme["perch_trim"] if plat.is_perch else theme["platform_trim"]
+        alpha = int(round(225 + (238 - 225) * blend))
+        return self._build_platform_surface(plat, fill, trim, alpha)
 
     def draw_platforms(
         self,
@@ -361,11 +417,14 @@ class World:
         camera_x: float,
         camera_y: float,
         light_mode: bool = False,
+        theme_blend: float | None = None,
     ) -> None:
         w, h = surface.get_size()
         view_rect = pygame.Rect(0, 0, w, h)
-        theme = get_theme(light_mode)
-        ground_col = theme["ground"] if light_mode else GROUND_COLOR
+        blend = (1.0 if light_mode else 0.0) if theme_blend is None else max(0.0, min(1.0, theme_blend))
+        theme = get_theme(light_mode, blend=blend)
+        ground_col = theme["ground"]
+        ground_alpha = int(round(175 + (195 - 175) * blend))
 
         for plat in self.platforms:
             rx = int(plat.rect.x - camera_x)
@@ -376,12 +435,19 @@ class World:
                 # Clip Ground fill to visible viewport instead of allocating a 4800x1400 surface per frame
                 vis = pygame.Rect(rx, ry, plat.rect.width, plat.rect.height).clip(view_rect)
                 if vis.width > 0 and vis.height > 0:
-                    gkey = (w, h, light_mode)
-                    ground_surf = self._ground_cache.get(gkey)
-                    if ground_surf is None:
-                        ground_surf = pygame.Surface((w, h), pygame.SRCALPHA)
-                        ground_surf.fill((*ground_col, 195 if light_mode else 175))
-                        self._ground_cache[gkey] = ground_surf
+                    if blend <= 0.0 or blend >= 1.0:
+                        is_light = blend >= 1.0
+                        gkey = (w, h, is_light)
+                        ground_surf = self._ground_cache.get(gkey)
+                        if ground_surf is None:
+                            ground_surf = pygame.Surface((w, h), pygame.SRCALPHA)
+                            ground_surf.fill((*ground_col[:3], ground_alpha))
+                            self._ground_cache[gkey] = ground_surf
+                    else:
+                        if self._transition_ground_surf is None or self._transition_ground_surf.get_size() != (w, h):
+                            self._transition_ground_surf = pygame.Surface((w, h), pygame.SRCALPHA)
+                        self._transition_ground_surf.fill((*ground_col[:3], ground_alpha))
+                        ground_surf = self._transition_ground_surf
                     surface.blit(ground_surf, vis.topleft, area=pygame.Rect(0, 0, vis.width, vis.height))
                 if -4 <= ry <= h + 4:
                     x1 = max(0, rx)
@@ -389,7 +455,7 @@ class World:
                     if x2 > x1:
                         pygame.draw.line(surface, theme["ground_trim"], (x1, ry), (x2, ry), 3)
             else:
-                surface.blit(self._get_platform_surface(plat, light_mode), (rx, ry))
+                surface.blit(self._get_platform_surface(plat, blend, theme), (rx, ry))
 
     def draw_minimap_platforms(
         self,
@@ -399,17 +465,14 @@ class World:
         mm_w: int,
         mm_h: int,
         light_mode: bool = False,
+        theme_blend: float | None = None,
     ) -> None:
         """Render scaled platforms, perches, and ground strip inside the HUD minimap."""
-        if light_mode:
-            theme = get_theme(True)
-            ground_col = theme["ground_trim"]
-            plat_col = theme["platform_trim"]
-            perch_col = theme["perch_trim"]
-        else:
-            ground_col = GROUND_COLOR
-            plat_col = PLATFORM_TRIM
-            perch_col = PERCH_TRIM
+        blend = (1.0 if light_mode else 0.0) if theme_blend is None else max(0.0, min(1.0, theme_blend))
+        light_theme = get_theme(True)
+        ground_col = lerp_color(GROUND_COLOR, light_theme["ground_trim"], blend)
+        plat_col = lerp_color(PLATFORM_TRIM, light_theme["platform_trim"], blend)
+        perch_col = lerp_color(PERCH_TRIM, light_theme["perch_trim"], blend)
 
         gy = mm_y + int((self.ground_y / self.height) * mm_h)
         pygame.draw.rect(surface, ground_col, (mm_x + 1, gy, mm_w - 2, max(2, mm_y + mm_h - gy - 1)))
