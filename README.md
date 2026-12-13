@@ -16,6 +16,10 @@ Instead of keeping DFS hidden behind the scenes, your ninja's signature abilitie
 | :---: | :---: |
 | ![Hyper Vision Locked](screenshots/03_hyper_vision_locked.png) | ![Super Thunder Strike](screenshots/04_super_thunder_strike.png) |
 
+| Light Mode — Sunlit Sakura Castle Valley (`[L]`) |
+| :---: |
+| ![Light Mode](screenshots/05_light_mode.png) |
+
 ---
 
 ## Quick Start
@@ -78,7 +82,7 @@ Enemies spawn randomly in **1 or 2 clusters** across the map and scale over the 
 - **Ninja Idle / Run / Single Jump Sheet:** `assets/Ninja Sprite Sheet_ Run, Jump, Idle-1.png`
 - **Double Jump / Hyper Vision Stance:** `assets/Chibi Ninja 2D Platformer Sprite Sheet-2.png` (bottom-left wind-burst panel)
 - **Custom 5-Frame Sword Swing:** `assets/SWORD WING/sword_swing_1.png` through `sword_swing_5.png`
-- **World Backdrop:** `assets/Moonlit Ninja Castle_ Sakura Night.png` (mirrored seamless parallax tiles mixed with platforms & ground terrace)
+- **World Backdrops:** `assets/Moonlit Ninja Castle_ Sakura Night.png` (Dark Mode) & `assets/Sunlit Sakura Castle Valley.png` (Light Mode, with 0.5s cubic-eased transition)
 
 ---
 
